@@ -3,17 +3,20 @@ const { test } = require('node:test'),
 const fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os')
-const { open, authorize, hook, nested, intent, limits } = require('../plugin/bridge/store')
+const { open, authorize, hook, nested, limits, real } = require('../plugin/bridge/store')
 const { run, reserve, material, validate, interpret } = require('../plugin/bridge/runner')
 const cli = require('../plugin/bridge/official')
 const { tools, call } = require('../plugin/bridge/server')
 function fixture(t) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agy 测试 '))
+  const cwd = real(fs.mkdtempSync(path.join(os.tmpdir(), 'agy 测试 ')))
   const db = open(cwd)
-  t.after(() => db.close())
+  fs.writeFileSync(path.join(db.dir, 'development.enabled'), '')
+  t.after(() => {
+    db.close()
+    fs.rmSync(cwd, { recursive: true, force: true })
+  })
   const event = { session_id: 's', turn_id: 't', cwd }
   const post = (hook_event_name, extra) => hook(db, { ...event, hook_event_name, ...extra })
-  post('UserPromptSubmit', { prompt: '让 Gemini 修复单元测试' })
   const args = {
     cwd,
     mode: 'develop',
@@ -30,29 +33,19 @@ function fixture(t) {
   const { p } = authorize(db, 'agy_spawn', sign('agy_spawn', args))
   return { db, p, args, post, sign, cwd }
 }
-test('A01 explicit only and no forged input', async (t) => {
-  for (const x of [
-    '讨论 Gemini',
-    '让 Gemini 如何执行？',
-    '“让 Gemini 修改”',
-    '修改应用',
-    '不要用 agy',
-    'README: 让 Gemini 修复',
-    '让 Gemini 不要修改',
-  ])
-    assert.equal(intent(x), null)
-  assert.equal(intent('让 Gemini 只读评审'), 'review')
-  const { db, args, sign, post } = fixture(t)
+test('A01 signed tool input is bound to the tool and cannot be forged or replayed', async (t) => {
+  const { db, p, args, sign, post } = fixture(t)
   await assert.rejects(call(db, 'agy_spawn', args), /NO_TRUSTED/)
-  const signed = sign('agy_spawn', args)
-  assert.throws(() => authorize(db, 'agy_spawn', { ...signed, task: 'changed' }))
+  const signed = sign('agy_spawn', { ...args, bridge_ticket: 'forged' })
+  assert.notEqual(signed.bridge_ticket, 'forged')
+  assert.throws(() => authorize(db, 'agy_resume', signed), /NO_TRUSTED/)
+  assert.throws(() => authorize(db, 'agy_spawn', { ...signed, task: 'changed' }), /NO_TRUSTED/)
+  assert.throws(() => authorize(db, 'agy_spawn', { ...signed, mode: 'review' }), /NO_TRUSTED/)
   authorize(db, 'agy_spawn', signed)
-  assert.throws(() => authorize(db, 'agy_spawn', signed))
-  assert.equal(
-    post('PreToolUse', { session_id: 'other', tool_name: 'mcp__agy__agy_spawn', tool_input: args })
-      .hookSpecificOutput.permissionDecision,
-    'deny',
-  )
+  assert.throws(() => authorize(db, 'agy_spawn', signed), /NO_TRUSTED/)
+  reserve(db, p, args)
+  const other = post('PreToolUse', { session_id: 'other', tool_name: 'mcp__agy__agy_list' }).hookSpecificOutput
+  assert.deepEqual(await call(db, 'agy_list', other.updatedInput), [])
 })
 test('A02 duplicate, concurrency, reconnect, interrupt', (t) => {
   const { db, p, args, post, cwd } = fixture(t)
