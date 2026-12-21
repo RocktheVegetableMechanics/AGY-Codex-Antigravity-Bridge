@@ -39,6 +39,7 @@ function nested(env = process.env) {
 }
 function open(dir = home) {
   fs.mkdirSync(dir, { recursive: true })
+  dir = real(dir)
   const db = new DatabaseSync(path.join(dir, 'state.sqlite'))
   db.exec(
     'PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS items(k TEXT PRIMARY KEY, value TEXT NOT NULL)',
@@ -63,111 +64,97 @@ function open(dir = home) {
     }
   }
   function sweep() {
-    db.prepare("DELETE FROM items WHERE json_extract(value,'$.expires') < ?").run(Date.now())
+    db
+      .prepare(
+        "DELETE FROM items WHERE coalesce(json_extract(value,'$.retainUntil'), json_extract(value,'$.expires')) < ?",
+      )
+      .run(Date.now())
   }
-  return { get, put, del, all, tx, sweep, close: () => db.close() }
+  return { dir, get, put, del, all, tx, sweep, close: () => db.close() }
 }
-function intent(input) {
-  // A restriction on other tools does not withdraw an explicit text review.
-  const s = input.trim().replace(
-    /(?:不得|无需|禁止|不要|不用)(?:使用|调用)?\s*(?:其他工具|其它工具|额外工具|shell\b|终端命令|修改文件|写文件|改文件)/gi,
-    '只读',
-  )
-  if (
-    !s ||
-    /[\x60“”"‘’]|不要|禁止|不许|别让|无需|不调用|不用|不要用|讨论|示例|如何|怎么|假设|如果|能否|可否|是否|[?？]|\b(don't|not|never|how|example|if)\b/i.test(
-      s,
-    )
-  )
-    return null
-  const matched = s.match(
-    /^(?:请\s*)?(?:(?:让|用|调用|委派给|交给|使用|请|ask |use |delegate to )\s*(?:agy\s*的\s*)?(?:gemini|agy|antigravity)(?![a-z])|\$(?:agy-subagent-bridge:)?(?:delegate-to-agy|agy-cross-review)\b)/i,
-  )
-  if (
-    !matched ||
-    /不(?:要|用|能|可|许|得|准)|勿|仅讨论|假如|比如|例如|是否|模拟|演示|示范|举例|不要真的|only explain|hypothetical/i.test(
-      s,
-    )
-  )
-    return null
-  if (/agy-cross-review|只读|评审|审查|检查|分析|排查|review|inspect|audit|read.only/i.test(s))
-    return 'review'
-  if (
-    /修复|实现|开发|修改|改写|编写|补测试|重构|写代码|\b(fix|develop|implement|edit|refactor)\b/i.test(s)
-  )
-    return 'develop'
-  return /验证|查找|对比|诊断|排错|investigate|debug/i.test(s) ? 'review' : null
+const lifecycle = ['Stop', 'Interrupt', 'SessionEnd']
+const validId = (id) => typeof id === 'string' && id.length > 0
+const toolPattern = /^mcp__agy__(agy_[a-z_]+)$/
+const ticketDuration = 5 * 60000
+const closedTurn = (session, turn) => 'closed:' + JSON.stringify([session, turn])
+function deny(reason) {
+  return {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: reason,
+    },
+  }
 }
-const dispatch = (n) => ['agy_spawn', 'agy_resume'].includes(n)
 function hook(db, e) {
   const { hook_event_name: event, session_id: s, turn_id: t } = e
-  const name = e.tool_name?.split('__').at(-1)
-  if (event === 'PreToolUse' && !name?.startsWith('agy_')) return {}
-  if (!s || nested() || e.agent_id || e.subagent_id || e.agent_type) return {}
+  const preTool = event === 'PreToolUse'
+  const name = preTool && typeof e.tool_name === 'string' && toolPattern.exec(e.tool_name)?.[1]
+  if (preTool ? !name || e.review_only : !lifecycle.includes(event)) return {}
+  if (!validId(s) || nested() || e.agent_id || e.subagent_id || e.agent_type)
+    return preTool ? deny('Bridge tools require a primary Codex session') : {}
+  if (preTool && (!validId(t) || typeof e.cwd !== 'string' || !path.isAbsolute(e.cwd)))
+    return deny('Bridge tools require an active Codex turn and workspace')
+
   return db.tx(() => {
     db.sweep()
     const key = 'session:' + s
     const old = db.get(key)
-    if (event === 'UserPromptSubmit') {
-      if (old?.t === t && old) {
-        if (/停止|取消|撤销|不用|不要|停掉|stop|cancel/i.test(e.prompt || '')) db.del(key)
-        return {}
-      }
-      db.del(key)
-      const mode = intent(e.prompt || '')
-      if (mode && t) {
-        const g = {
-          id: randomUUID(),
-          s,
-          t,
-          mode,
-          cwd: real(e.cwd),
-          expires: Date.now() + limits.duration,
-          total: 0,
-          resumes: 0,
-        }
-        db.put(key, g)
-        return {
-          hookSpecificOutput: {
-            hookEventName: event,
-            additionalContext:
-              'Explicit Gemini ' +
-              mode +
-              ' task. Use only the installed agy MCP tools, respecting user scope.',
-          },
-        }
-      }
-    } else if (event === 'PreToolUse') {
-      const args = e.tool_input || {}
-      const active = old && t && old.t === t && old.cwd === real(e.cwd) && old.expires > Date.now()
-      if (dispatch(name) && (!active || (args.mode === 'develop' && old.mode !== 'develop')))
-        return {
-          hookSpecificOutput: {
-            hookEventName: event,
-            permissionDecision: 'deny',
-            permissionDecisionReason: 'Explicit current-task delegation required',
-          },
-        }
-      const proof = randomUUID()
-      const { bridge_ticket, ...clean } = args
-      db.put('proof:' + proof, {
+    const now = Date.now()
+    const closeTurn = (turn) => db.put(closedTurn(s, turn), { expires: now + limits.duration })
+
+    if (!preTool) {
+      const end = event === 'SessionEnd' || !validId(t)
+      const turn = end ? old?.t : t
+      if (turn) closeTurn(turn)
+      if (old && (end || old.t === t)) db.del(key)
+      return {}
+    }
+
+    if (db.get(closedTurn(s, t))) return deny('This Codex turn has ended')
+    const cwd = real(e.cwd)
+    if (!fs.statSync(cwd).isDirectory()) return deny('Bridge tools require a workspace directory')
+    const args = e.tool_input ?? {}
+    if (typeof args !== 'object' || Array.isArray(args)) return deny('Bridge arguments must be an object')
+
+    let current = old
+    if (old?.t === t) {
+      if (old.cwd !== cwd) return deny('The Codex workspace changed during this turn')
+      if (old.expires <= now) return deny('Authorization for this Codex turn has expired')
+    } else {
+      if (old) closeTurn(old.t)
+      current = {
+        id: randomUUID(),
         s,
         t,
-        cwd: real(e.cwd),
-        gid: active ? old.id : null,
-        name,
-        digest: hash(clean),
-        expires: Date.now() + 30000,
-      })
-      return {
-        hookSpecificOutput: {
-          hookEventName: event,
-          permissionDecision: 'allow',
-          updatedInput: { ...clean, bridge_ticket: proof },
-        },
+        cwd,
+        expires: now + limits.duration,
+        // Remember an expired turn long enough to reject late hook invocations.
+        retainUntil: now + 2 * limits.duration,
+        total: 0,
+        resumes: 0,
       }
-    } else if (['Stop', 'Interrupt', 'SessionEnd'].includes(event) && (!t || old?.t === t)) db.del(key)
-    return {}
+      db.put(key, current)
+    }
+    const proof = randomUUID()
+    const { bridge_ticket, ...clean } = args
+    db.put('proof:' + proof, {
+      s,
+      t,
+      cwd,
+      gid: current.id,
+      name,
+      digest: hash(clean),
+      expires: Math.min(now + ticketDuration, current.expires),
+    })
+    return {
+      hookSpecificOutput: {
+        hookEventName: event,
+        // Codex requires allow for an input rewrite and handles host approval separately.
+        permissionDecision: 'allow',
+        updatedInput: { ...clean, bridge_ticket: proof },
+      },
+    }
   })
 }
 function authorize(db, name, args) {
@@ -181,7 +168,7 @@ function authorize(db, name, args) {
       'NO_TRUSTED_HOOK',
     )
     db.del(k)
-    if (dispatch(name)) grant(db, p)
+    grant(db, p)
     return { p, input }
   })
 }
@@ -198,7 +185,6 @@ module.exports = {
   grant,
   hash,
   requireThat,
-  intent,
   overlaps,
   nested,
   real,

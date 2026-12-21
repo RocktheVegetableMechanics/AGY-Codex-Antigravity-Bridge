@@ -72,7 +72,15 @@ function trust(actual, signature, version, help) {
   )
 }
 async function verify() {
-  check(process.platform === 'win32' && real(exe).toLowerCase() === exe.toLowerCase(), 'UNTRUSTED_CLI')
+  check(process.platform === 'win32', 'UNTRUSTED_CLI')
+  let actual
+  try {
+    actual = real(exe)
+  } catch (e) {
+    if (e.code === 'ENOENT') throw Error('CLI_UNAVAILABLE')
+    throw e
+  }
+  check(actual.toLowerCase() === exe.toLowerCase(), 'UNTRUSTED_CLI')
   const sig = await command(shell, [
     '-NoProfile',
     '-NonInteractive',
@@ -81,33 +89,39 @@ async function verify() {
   ])
   check(
     sig === 'Google LLC' &&
-      path.join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe').toLowerCase() === exe.toLowerCase(),
+      path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe').toLowerCase() === exe.toLowerCase(),
     'UNTRUSTED_CLI',
   )
-  const version = await command(exe, ['--version'])
-  const help = await new Promise((resolve) =>
-    execFile(
-      exe,
-      ['--help'],
-      { windowsHide: true, cwd: home, env: env(), timeout: 6000 },
-      (_, out, err) => resolve(out + err),
+  const [version, help] = await Promise.all([
+    command(exe, ['--version']),
+    new Promise((resolve) =>
+      execFile(
+        exe,
+        ['--help'],
+        { windowsHide: true, cwd: home, env: env(), timeout: 6000 },
+        (_, out, err) => resolve(out + err),
+      ),
     ),
-  )
+  ])
   trust(real(exe), sig, version, help)
   return { exe, version, signer: sig }
 }
 const modelPattern = /^gemini-(4-(neon|carbon|hydrogen)|helium)-(low|medium|high|xhigh)$/
-async function catalog() {
+async function inspectCatalog() {
   const cfg = userConfig()
   check(!cfg.modelProvider && !cfg.customModelsConfig, 'BILLING_UNVERIFIED')
-  await verify()
+  const verified = await verify()
   await command(exe, ['login', '--status']).catch(() => {
     throw Error('AUTH_REQUIRED')
   })
-  return (await command(exe, ['models']))
+  const models = (await command(exe, ['models']))
     .split(/\r?\n/)
     .map((x) => x.split('\t')[0].trim())
     .filter((x) => modelPattern.test(x))
+  return { ...verified, models }
+}
+async function catalog() {
+  return (await inspectCatalog()).models
 }
 function billing(config, settings, buckets, personal, validated) {
   check(
@@ -142,7 +156,8 @@ function settings(mode, cfg) {
   }
 }
 async function prepare(mode, model) {
-  const image = fs.statSync(exe)
+  const image = fs.statSync(exe, { throwIfNoEntry: false })
+  check(image?.isFile(), 'CLI_UNAVAILABLE')
   const models = await catalog()
   check(models.includes(model), 'MODEL_UNAVAILABLE')
   const cfg = userConfig()
@@ -173,8 +188,8 @@ async function prepare(mode, model) {
       reset: x.reset_time,
     })),
     check: () => {
-      const current = fs.statSync(exe)
-      check(current.ino === image.ino && current.mtimeMs === image.mtimeMs && current.size === image.size, 'CLI_CHANGED')
+      const current = fs.statSync(exe, { throwIfNoEntry: false })
+      check(current?.ino === image.ino && current.mtimeMs === image.mtimeMs && current.size === image.size, 'CLI_CHANGED')
       const live = userConfig()
       check(JSON.stringify(live.permissions) === JSON.stringify(cfg.permissions), 'PERMISSIONS_CHANGED')
       billing(live, opts, buckets, personal(), validated)
@@ -204,6 +219,7 @@ module.exports = {
   verify,
   trust,
   exe,
+  inspectCatalog,
   catalog,
   billing,
   settings,

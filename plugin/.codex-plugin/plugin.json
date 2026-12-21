@@ -1,25 +1,14 @@
 {
   "name": "agy-subagent-bridge",
-  "version": "0.1.0",
-  "description": "Explicit project delegation to local Google Antigravity CLI. Windows only.",
+  "version": "0.2.0",
+  "description": "Delegate scoped project reviews and development tasks to the local Google Antigravity CLI on Windows.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "hooks": {
     "hooks": {
-      "UserPromptSubmit": [
-        {
-          "hooks": [
-            {
-              "type": "command",
-              "command": "node \"${PLUGIN_ROOT}/bridge/hook.js\"",
-              "timeout": 10
-            }
-          ]
-        }
-      ],
       "PreToolUse": [
         {
-          "matcher": "^mcp__.*agy.*__agy_.*",
+          "matcher": "^mcp__agy__agy_[a-z_]+$",
           "hooks": [
             {
               "type": "command",

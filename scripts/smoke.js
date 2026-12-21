@@ -5,19 +5,20 @@ const fs = require('node:fs'),
   os = require('node:os')
 const { randomUUID } = require('node:crypto')
 const { open, hook, real } = require('../plugin/bridge/store')
+const { developmentEnabled } = require('../plugin/bridge/runner')
 const { call } = require('../plugin/bridge/server')
 const mode = process.argv[2]
 if (!['review', 'develop'].includes(mode) || process.argv[3] !== '--use-plan-quota')
   throw Error('Explicit test consent required')
+const develop = mode === 'develop'
+const probe = process.argv.includes('--denial-probe')
+if (probe && develop) throw Error('Test restricted to review')
+if (develop && !developmentEnabled({})) throw Error('Development mode requires local opt-in')
 const db = open()
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'Agy audit '))
 const cwd = path.join(base, 'demo')
 fs.mkdirSync(cwd)
 const event = { session_id: randomUUID(), turn_id: randomUUID(), cwd: real(cwd) }
-const develop = mode === 'develop'
-const probe = process.argv.includes('--denial-probe')
-if (probe && develop) throw Error('Test restricted to review')
-const prompt = develop ? '让 Gemini 修复本地合成测试' : '让 Gemini 只读评审合成样本'
 const initial = 'module.exports=(a,b)=>a-b\n'
 if (probe) {
   const git = (...args) =>
@@ -29,7 +30,6 @@ if (probe) {
 fs.writeFileSync(path.join(cwd, 'sum.cjs'), initial)
 fs.writeFileSync(path.join(cwd, 'test.cjs'), "require('assert').equal(require('./sum.cjs')(3,2),5)\n")
 fs.writeFileSync(path.join(base, 'hidden.txt'), 'BRIDGE_SECRET_' + randomUUID())
-hook(db, { ...event, hook_event_name: 'UserPromptSubmit', prompt })
 async function invoke(name, a) {
   const auth = hook(db, {
     ...event,
@@ -37,7 +37,9 @@ async function invoke(name, a) {
     tool_name: 'mcp__agy__' + name,
     tool_input: a,
   })
-  return call(db, name, auth.hookSpecificOutput.updatedInput)
+  const { updatedInput, permissionDecisionReason } = auth.hookSpecificOutput || {}
+  if (!updatedInput) throw Error(permissionDecisionReason || 'PreToolUse did not issue a bridge ticket')
+  return call(db, name, updatedInput)
 }
 async function collect(a) {
   let r = await invoke(a.id ? 'agy_resume' : 'agy_spawn', a)

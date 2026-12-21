@@ -1,44 +1,63 @@
-# 本地使用和维护
+# 使用与维护指南
 
-## 从一次明确委派开始
+## 委派与续聊
 
-先在目标项目里开启新的本地 Codex 会话。使用“让 Gemini 只读评审……”或“让 Gemini 修复……”这样的直接请求。委派技能和交叉评审技能关闭了隐式调用。对模棱两可的文字、问题、转述和否定句，可能需要换成直接指令。只读与开发不能在同一份授权中由只读升级。普通问答不会启动推理。
+安装并信任四个钩子后，在目标项目开启 Codex 会话。用自然语言交代任务、结果和范围。请求可以出现在问题里，也可以沿用上文，例如“能让 Gemini 顺便复核这个修复吗？”和“请它用空输入再检查一次”。引用、讨论用法、撤回或禁止委派由主控 Codex 按上下文理解。桥接插件接收结构化工具参数。安装步骤见 [README](README.md)。
 
-Codex 的 UserPromptSubmit 在本地检查输入，只登记会话、当前轮次、目录、权限和限额。PreToolUse 核验工具参数并补入短时一次性票据。请勿手填票据。Stop、Interrupt 和 SessionEnd 撤销授权。一个根任务对应一次正在进行的 Codex 轮次，可以并行、续问或在这一轮中复核。交付后另起任务须重新明确委派。钩子与执行器共享本机当前用户的信任边界。能够直接控制此账户的本机程序也能篡改插件，不能将这里的授权机制用作防御恶意宿主的安全沙箱。
+默认只在用户要求时委派。你可以在会话中设置偏好，或把长期项目偏好写入信任的 `AGENTS.md`。
 
-## 九个工具
+- 主动只读协助可写“遇到需要独立意见的设计或测试问题时，可以请 Gemini 做只读复核，只发所需材料。”
+- 每次先询问可写“考虑委派给 Gemini 时，先告诉我目标、型号和要发送的材料，等我同意。”
+
+Codex 保存返回的任务编号。用户可以说“列一下 Gemini 的任务”“继续第一个评审”或“取消正在查解析器的那个”。有歧义时 Codex 应先确认指代。已成功或部分完成且留有 Antigravity 会话的任务，可以在同一 Codex 会话和同一项目内跨轮继续。续问会返回新任务编号，并沿用原来的型号、目录、权限和 Antigravity 会话。需要写入时应另起经授权的开发任务。
+
+## 权限与宿主确认
+
+`PreToolUse` 为实际 MCP 调用附上有效期最多 5 分钟的一次性票据，绑定 Codex 会话、轮次、真实工作目录及工具参数。`Stop`、`Interrupt` 和 `SessionEnd` 撤销相应轮次或会话的票据及进行中的工作。完成的任务记录仍可在原会话内查询。钩子信任、Codex 的工具确认和本机开发开关各自生效。用户无需输入票据。
+
+- **只读 `review`** 是默认执行模式。Antigravity CLI 在空目录接受所选文本，命令和文件工具受限。`files` 是相对于委派目录的文本路径，最多 20 个，每个最多 100 KB，合计最多 160,000 个字符。链接、明显的凭据文件和部分敏感内容会被拒绝。请人工移除其余敏感信息。
+- **开发 `develop`** 需要用户明确委派，并使用以下命令在本机启用。它在项目真实目录中执行，可以运行命令和写到项目之外。Windows 10 上的 Antigravity CLI 没有终端沙箱。命令可能访问网络并继承当前用户的提权。请使用普通用户，在可信项目中启用。
+
+  ```powershell
+  pwsh -NoProfile -File scripts/local.ps1 EnableDevelopment
+  ```
+
+  关闭前先停止在途开发任务，再运行 `pwsh -NoProfile -File scripts/local.ps1 DisableDevelopment`。这两个操作直接更新本机开关，适用于 Codex 正使用插件缓存时。开关存于 `%USERPROFILE%\AppData\Local\AgySubagentBridge\development.enabled`，与个人套餐确认标记 `personal-plan.confirmed` 同目录。首次安装及从 v0.1.0 升级默认关闭。安装时也可显式传入 `-EnableDevelopment` 或 `-DisableDevelopment`，普通重装保留已经选择的设置。
+- **Codex 的工具确认** 由宿主设置决定。通常保留现有设置。用户若希望为本插件九个工具预先授权，可显式传入 `-ApproveBridgeTools`。该选项为缺少审批设置的工具配置预先授权，保留已有的逐工具设置。旧版留下的逐工具预授权也会保留。希望恢复逐次确认时，在 Codex 工具设置或 `config.toml` 中检查这些条目。
+
+同一项目可委派给真实子目录。重叠目录的开发任务不能并行。如果需要隔离写入，Codex 可先准备并关联 Git worktree，位于 `.codex/worktrees/<name>/<repo>`，再核对基线及需要随任务带上的未提交修改。取消任务后，已写入的文件需要单独检查。
+
+任务内容和选定文件会发送给 Google。`%LOCALAPPDATA%\AgySubagentBridge` 的本地任务记录含会话标识、路径、报告和用量，记录到期后在下次启动或钩子运行时清理。官方 CLI 会话和服务端历史受 Google 设置约束，MCP 结果进入 Codex 上下文。钩子与执行器共享当前本地账户的信任边界。
+
+## 工具参考
 
 | 工具 | 用途 |
 | --- | --- |
-| agy_check | 检查签名、版本、登录、模型数量和容量。实际计费资格在每次执行前另行核对。 |
-| agy_list_models | 查询可识别的直连 Gemini 型号，保留精确档位。 |
-| agy_spawn | 提交 task、scope、deliverables、client_key、绝对 cwd、mode 和 model。可附相对路径 files 及 timeout_ms。 |
-| agy_wait / agy_status | 用 id 等待或查看状态。一次等待默认 20 秒，最多 45 秒。 |
-| agy_result | 用 id 获取报告、用量、错误和可用的 Git 状态摘要。 |
-| agy_resume | 传入上一轮 id、新目标、范围、交付物和新 client_key。沿用原会话、目录、模型和权限，返回新的 task_id。 |
-| agy_cancel / agy_list | 按 id 取消，或列出当前会话及项目的本桥任务。 |
+| `agy_check` | 在排错或用户要求诊断时检查官方 CLI、登录、模型数量、运行限制和本机开发开关。 |
+| `agy_list_models` | 需要选择模型或解析型号时，查询可用 Gemini 型号及准确档位。指定的型号不可用时，向用户报告并请其选择。 |
+| `agy_spawn` | 传入 `task`、精确 `model` 和 `client_key`。可附 `scope`、`deliverables`、`files`、`timeout_ms`。`cwd` 默认当前项目，`mode` 默认 `review`。 |
+| `agy_resume` | 传入上一任务的 `id`、新 `task` 和新 `client_key`。可附额外的范围、交付物、文件和运行时限选项。 |
+| `agy_wait` / `agy_status` | 按 `id` 等待或查看状态。一次等待默认 20 秒，最长 45 秒。短等待结束时，运行中的任务会继续。 |
+| `agy_result` | 按 `id` 获取报告、用量、错误和可用的 Git 状态摘要。 |
+| `agy_cancel` / `agy_list` | 按 `id` 请求取消，再查状态确认已停止，或列出当前 Codex 会话和项目的任务。 |
 
-模型给出任务编号后，后续工具的 id 使用这个 task_id。相同 client_key 和同一份输入只运行一次。并发上限 3，每个根任务最多派发 8 次，其中续问最多 4 次。每次执行默认 45 分钟，根任务总时长最多 4 小时。无自动重试。状态为 partial 时必须确认缺失项，succeeded 也需要 GPT 独立验收。
-
-## 权限与数据
-
-- 评审始终以空目录启动，所选文件作为文本通过 stdin 传入。单次最多 20 个文件，每个不超过 100 KB，合计最多 160000 个字符。文件链接、明显的凭据文件和敏感标记会被拒绝。自动过滤无法识别所有机密。
-- 开发默认在真实工作目录中操作。Windows 10 上没有 agy 终端沙箱。开发允许当前用户的任意命令，拒绝 MCP 和网页工具无法阻止命令访问网络。先确认项目及其脚本、全局插件、钩子可信。不要从管理员会话打开不可信项目。
-- 同一真实路径及重叠路径不能并行写。并行开发由主控事先准备并关联 Git worktree，位于用户目录的 `.codex/worktrees/<name>/<repo>`，服务会核对 Git 登记。主控负责检查 HEAD 和未提交差异、按范围同步必要材料和处理冲突。复制不可靠时串行。取消不还原已写文件。
-- 进程守护使用 Windows Job Object，子进程检查是抽样的，短命进程或主动绕过限制的程序仍可能逃过检测。原桥与本桥均使用委派来源标记。不得把任一桥串联成递归服务。
-- 本地状态位于 `%LOCALAPPDATA%\AgySubagentBridge`。任务含会话标识、路径、报告和使用量，保留 24 小时后在下次启动或钩子运行时清理。保留当前用户目录的访问限制。官方 CLI 历史和服务端交互各自受 Google 设置约束，MCP 结果也会进入 Codex 上下文。
-- 只允许本机个人订阅；安装的确认标记表示用户已确认该条件。禁止共享账号。切换登录身份、套餐或组织策略时请先停止任务并移除确认标记，再核实新条件。不要把这个标记复制到另一台机器。
+委派前无需固定跑诊断和模型列表。桥接插件每次实际派发时检查 CLI、精确型号、个人套餐确认、Credits 设置和剩余额度。`agy_spawn` 与 `agy_resume` 默认异步，可设 `wait: true` 和 `wait_timeout_ms` 短暂等待。后续工具把返回的 `task_id` 作为 `id`。同一轮次内重复提交相同 `client_key` 和工作参数会返回原任务。每轮最多派发 8 次，其中续问最多 4 次，最多 3 个任务同时运行。单次执行默认 45 分钟，轮次最长 4 小时，任务历史保留 24 小时。Codex 应核对原始证据、实际差异和相关测试，再汇报结果。
 
 ## 排错、升级和卸载
 
 | 现象 | 检查方法 |
 | --- | --- |
-| NO_TRUSTED_HOOK / REVOKED | 在 Codex 里检查五个钩子。重新开启会话并直接委派，不用旧任务票据。 |
-| CLI_UNAVAILABLE / AUTH_REQUIRED | 检查官方程序和网络，手动运行 agy login --status。网络异常也可能导致登录检查失败。 |
-| UNVERIFIED_CLI_VERSION / CLI_CHANGED | 新版本先重新核对签名、参数、权限、额度和协议。不要简单删掉版本检查。 |
-| BILLING_UNVERIFIED / QUOTA_EXHAUSTED | 用官方 /config 核查 Use AI Credits 已关闭、当前使用个人登录。用 agy usage --json 查看重置时间。等待额度恢复。 |
-| GUARD_FAILED / REVIEW_HOOKS_UNVERIFIED | 核对 PowerShell 7、Windows 作业对象及全局自定义项。不能确认时不派发。 |
-| MODEL_UNAVAILABLE / WRONG_SESSION | 刷新型号或核查会话。不得自动换模型或恢复最近会话。 |
-| 非交互模式提示 approval unavailable | 宿主审批独立于插件授权。可使用交互式 Codex。在用户接受后仅对本插件九项应用 -ApproveBridgeTools。 |
+| `NO_TRUSTED_HOOK` / `REVOKED` | 用 `Inspect` 检查四个钩子。必要时重新审阅并信任。若宿主确认期间票据已过期，重新发起所需调用。已结束的轮次需要在新轮次操作。 |
+| `DEVELOP_NOT_ENABLED` | 运行 `Inspect` 检查本机开关，按需运行 `EnableDevelopment`。 |
+| `CLI_UNAVAILABLE` / `AUTH_REQUIRED` | 检查官方程序和网络，用官方 CLI 查看登录状态 `agy login --status`。 |
+| `UNTRUSTED_CLI` / `UNVERIFIED_CLI_VERSION` / `CLI_CHANGED` | 检查安装路径、Google 签名和版本。新的 CLI 版本需更新桥接兼容性验证。 |
+| `BILLING_UNVERIFIED` / `QUOTA_EXHAUSTED` | 确认当前为个人登录，在官方 `/config` 检查 **Use AI Credits** 已关闭。用 `agy usage --json` 查看额度和重置时间。切换账号前应卸载并重新确认套餐。 |
+| `GUARD_FAILED` / `REVIEW_HOOKS_UNVERIFIED` | 核对 PowerShell 7、Windows Job Object 和 Antigravity CLI 的全局钩子配置。 |
+| `MODEL_UNAVAILABLE` | 用 `agy_list_models` 核对精确型号和档位。 |
+| `BAD_RESUME` / `WRONG_SESSION` | 核对当前项目、任务编号和原 Antigravity 会话。续问应指向原任务链中尚未继续的最后一个可恢复任务。 |
+| 宿主提示 `approval unavailable` | 使用支持交互确认的 Codex，或按用户意愿检查本插件的逐工具预授权。 |
+| 安装时提示 `failed to back up plugin cache entry` | 先关闭仍在使用该版本插件的 Codex 会话或进程，再重试安装。若只需要修改开发开关，直接运行 `EnableDevelopment` 或 `DisableDevelopment`。 |
 
-更新时先等任务结束，核对本地代码后重新执行安装命令。回退可从验证过的 Git 提交在独立目录重新安装。卸载前取消所有任务，确认已保留修改，再运行 README 的 Remove 命令。它移除本地确认标记、插件和专属 marketplace。保留任务历史，必要时由用户决定如何处理。检查 config.toml 中是否还留有本插件的工具授权，避免保留孤立配置。无需改原桥或退出 Google 登录。
+升级前结束在途任务，在已注册的本地 marketplace 仓库中切换到目标版本，再运行 README 的安装命令。在 Codex 里重新审阅已变更的钩子，运行 `Inspect` 核对版本和加载结果，再开启新会话。回退时可以在同一目录切换到已验证的旧版后重新安装，或先移除 marketplace 再从旧版目录安装。回退到 v0.1.0 时，开发权限按该版原有流程授权。
+
+卸载前先结束或取消任务，并确认已保留需要的修改。运行 `Remove` 会撤销本机的开发与个人套餐标记，并移除插件及其专用 marketplace，任务历史会保留。卸载后可检查 `config.toml` 是否还有本插件的逐工具审批设置。官方登录和反向桥接插件由各自的工具管理。
