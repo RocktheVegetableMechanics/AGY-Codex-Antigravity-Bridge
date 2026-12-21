@@ -1,17 +1,37 @@
 'use strict'
 const { createInterface } = require('node:readline')
+const { version } = require('../.codex-plugin/plugin.json')
 const { open, authorize, requireThat: check, limits } = require('./store')
 const cli = require('./official')
-const { reserve, run, running, err } = require('./runner')
-const string = { type: 'string' },
-  id = { id: string }
+const { reserve, run, running, err, developmentEnabled } = require('./runner')
+const string = (description) => ({ type: 'string', description })
+const id = { id: string('Task ID returned as task_id by this bridge.') }
+const waitTimeout = {
+  type: 'integer',
+  description: 'Wait duration in milliseconds. Defaults to 20000 and is bounded to 0–45000.',
+}
 const brief = {
-  task: string,
-  scope: string,
-  deliverables: string,
-  client_key: string,
-  files: { type: 'array', items: string },
-  timeout_ms: { type: 'integer' },
+  task: string('Self-contained engineering task or follow-up, including the relevant context.'),
+  scope: string('Optional boundaries and constraints for the work.'),
+  deliverables: string('Optional expected outputs or acceptance criteria.'),
+  client_key: string('Generate a key for this submission and reuse it when retrying identical work.'),
+  files: {
+    type: 'array',
+    items: { type: 'string' },
+    description:
+      'Up to 20 relative paths to text files to share with Google. Review uses the brief and supplied text.',
+  },
+  timeout_ms: {
+    type: 'integer',
+    description: 'Worker time limit in milliseconds. Defaults to 45 minutes, subject to the session limit.',
+  },
+  wait: {
+    type: 'boolean',
+    default: false,
+    description:
+      'Wait briefly for status before returning the task ID. A task keeps running after the wait ends.',
+  },
+  wait_timeout_ms: waitTimeout,
 }
 function tool(name, description, properties = {}, required = []) {
   return {
@@ -21,60 +41,127 @@ function tool(name, description, properties = {}, required = []) {
       type: 'object',
       properties: {
         ...properties,
-        bridge_ticket: { type: 'string', description: 'Reserved for trusted hook. Omit.' },
+        bridge_ticket: string('Reserved for the trusted Codex hook. Omit.'),
       },
       required,
       additionalProperties: false,
     },
   }
 }
-const required = ['task', 'scope', 'deliverables', 'client_key']
+const required = ['task', 'client_key']
 const tools = [
-  tool('check', 'On explicit request only. Verify local Antigravity login, CLI and capacity.'),
-  tool('list_models', 'List verified Gemini models for this explicitly delegated task.'),
+  tool(
+    'check',
+    'Check the official Antigravity CLI, local login, bridge capacity, and development opt-in. Billing and quotas are verified at dispatch.',
+  ),
+  tool(
+    'list_models',
+    'List exact Gemini model identifiers available through the verified Antigravity CLI.',
+  ),
   tool(
     'spawn',
-    'Only on direct user delegation to Gemini. Starts independent engineering work via Google. Develop allows unrestricted local commands and writes. No chat forwarding.',
-    { ...brief, cwd: string, model: string, mode: { enum: ['review', 'develop'], type: 'string' } },
-    [...required, 'cwd', 'model', 'mode'],
+    'Submit an independent engineering task to Gemini via Google. Returns a task ID. The default is text-only review. Development requires user authorization and local opt-in, and may run commands with the current user’s privileges.',
+    {
+      ...brief,
+      cwd: string('Absolute working directory. Defaults to the current Codex workspace.'),
+      model: string('Exact model identifier returned by agy_list_models.'),
+      mode: {
+        enum: ['review', 'develop'],
+        type: 'string',
+        default: 'review',
+        description: 'Use review for read-only work and develop for authorized local edits or commands.',
+      },
+    },
+    [...required, 'model'],
   ),
-  tool('resume', 'Continue this authorized task in the same Gemini session.', { ...brief, ...id }, [
-    ...required,
-    'id',
-  ]),
-  tool('list', 'List bridge tasks for this conversation and project.'),
-  ...['status', 'result', 'cancel'].map((n) =>
-    tool(n, n + ' for one Gemini task by task_id.', id, ['id']),
+  tool(
+    'resume',
+    'Continue a completed Gemini task in the same Codex conversation and workspace. Preserves the original Gemini session, model, directory and mode, and returns a new task ID.',
+    { ...brief, ...id },
+    [...required, 'id'],
+  ),
+  tool(
+    'list',
+    'List bridge tasks for this Codex conversation and workspace, including previous turns.',
+  ),
+  tool('status', 'Get current state, elapsed time, and errors for one Gemini task.', id, ['id']),
+  tool('result', 'Get the Gemini report and any recorded working-tree changes for one task.', id, ['id']),
+  tool(
+    'cancel',
+    'Request cancellation of a queued or running Gemini task. Check status for the final outcome.',
+    id,
+    ['id'],
   ),
   tool(
     'wait',
-    'Wait up to 45 seconds for this Gemini task.',
-    { ...id, timeout_ms: { type: 'integer' } },
+    'Wait up to 45 seconds for a Gemini task to finish and return its status. The task keeps running if the wait ends first.',
+    { ...id, timeout_ms: waitTimeout },
     ['id'],
   ),
 ]
+const advice = {
+  AUTH_REQUIRED: 'Sign in to the official Antigravity CLI and check its login status.',
+  BAD_ARGUMENT: 'Check the tool schema for required fields, types, and supported options.',
+  BAD_RESUME: 'Use a succeeded or partial task in this conversation and workspace that has no follow-up.',
+  BILLING_UNVERIFIED: 'Check the personal-plan confirmation, disable credit usage and custom providers, and verify quota metadata.',
+  BUDGET_LIMIT: 'Wait for an active task to finish or check the task and resume limits for this session.',
+  CLI_UNAVAILABLE: 'Check the installation of the supported Antigravity CLI and run agy_check.',
+  DEVELOP_NOT_ENABLED: 'Enable the local development opt-in only if the user authorizes local commands and writes.',
+  INVALID_KEY: 'Use a client_key of 1–96 letters, digits, underscores, hyphens or periods.',
+  KEY_CONFLICT: 'Retry with the original inputs or use a new client_key for different work.',
+  MODEL_UNAVAILABLE: 'Run agy_list_models and use an available exact model identifier.',
+  NO_TRUSTED_HOOK: 'Check that the AGY PreToolUse hook is installed and trusted in Codex. Omit bridge_ticket from tool arguments.',
+  NOT_FOUND: 'Use agy_list to recover the task ID in this Codex conversation and workspace.',
+  QUOTA_EXHAUSTED: 'Wait for the Antigravity quota to reset.',
+  REVOKED: 'Use a current Codex turn and confirm the operation is still wanted.',
+  REVIEW_HOOKS_UNVERIFIED: 'Check the local Antigravity hooks before starting a text-only review.',
+  SCOPE_MISMATCH: 'Use the current Codex workspace, a directory inside it, or a registered worktree.',
+  SECRET_DETECTED: 'Remove sensitive values and pass only the files needed for the task.',
+  TASK_REQUIRED: 'Supply a nonempty task and omit any unused optional text fields.',
+  TIMED_OUT: 'Check the worker deadline and session budget before submitting further work.',
+  UNTRUSTED_CLI: 'Install the supported Antigravity CLI from Google in its standard location.',
+  UNVERIFIED_CLI_VERSION: 'Check that the installed Antigravity CLI version is supported by this bridge.',
+  WRITE_CONFLICT: 'Wait for the overlapping development task or use a separate registered worktree.',
+  WRONG_SESSION: 'Check the original task and report the session mismatch before continuing.',
+}
 function view(j, result = false) {
-  const { id, state, mode, model, start, elapsed, steps, error, tokens, report, before, after, parent } =
-    j
+  const { id, state, mode, model, cwd, start, elapsed, steps, error, tokens, report, before, after, parent } = j
   return {
     task_id: id,
     state,
     mode,
     model,
+    cwd,
     elapsed_ms: elapsed ?? Date.now() - start,
     steps,
     error,
+    error_message: error && advice[error],
     tokens,
     parent,
+    cancellation_requested: !!j.cancel,
     ...(result
-      ? { report, before, after, verification: 'GPT must independently inspect changes and tests.' }
+      ? { report, before, after, verification: 'Independently verify the findings, changes, and any reported tests.' }
       : {}),
   }
+}
+async function waitFor(read, timeout = 20000) {
+  const end = Date.now() + Math.max(0, Math.min(timeout, 45000))
+  let job = read()
+  while (running(job)) {
+    const delay = Math.min(250, end - Date.now())
+    if (delay <= 0) break
+    await new Promise((resolve) => setTimeout(resolve, delay))
+    job = read()
+  }
+  return job
 }
 async function call(db, name, args) {
   const tool = tools.find((t) => t.name === name)
   check(
     tool &&
+      args &&
+      typeof args === 'object' &&
+      !Array.isArray(args) &&
       tool.inputSchema.required.every((k) => Object.hasOwn(args, k)) &&
       Object.keys(args).every((k) => Object.hasOwn(tool.inputSchema.properties, k)),
     'BAD_ARGUMENT',
@@ -82,49 +169,53 @@ async function call(db, name, args) {
   const { p, input: a } = authorize(db, name, args)
   const visible = (j) => j?.s === p.s && (j.root || j.cwd) === p.cwd
   const jobs = () => db.all('job')
-  if (name === 'agy_check')
+  function read(id) {
+    const j = db.get('job:' + id)
+    check(visible(j), 'NOT_FOUND')
+    return j
+  }
+  if (name === 'agy_check') {
+    const { models, ...verified } = await cli.inspectCatalog()
     return {
-      ...(await cli.verify()),
-      models: (await cli.catalog()).length,
+      ...verified,
+      models: models.length,
       logged_in: true,
       limits,
       active: jobs().filter(running).length,
       billing: 'checked separately at dispatch',
       development: 'full current user privileges',
+      development_enabled: developmentEnabled(db),
     }
+  }
   if (name === 'agy_list_models') return { models: await cli.catalog() }
   if (name === 'agy_list')
     return jobs()
       .filter(visible)
       .map((j) => view(j))
   if (['agy_spawn', 'agy_resume'].includes(name)) {
-    const { job, duplicate } = reserve(db, p, a)
-    if (!duplicate) void run(db, p, job, a)
-    return { ...view(job), duplicate }
+    const { wait, wait_timeout_ms, ...work } = a
+    check(wait === undefined || typeof wait === 'boolean', 'BAD_ARGUMENT')
+    check(wait_timeout_ms === undefined || Number.isInteger(wait_timeout_ms), 'BAD_ARGUMENT')
+    const { job, duplicate } = reserve(db, p, work)
+    if (!duplicate) void run(db, p, job, work)
+    const current = wait ? await waitFor(() => read(job.id), wait_timeout_ms) : job
+    return { ...view(current), duplicate }
   }
-  const key = 'job:' + a.id
-  function read() {
-    const j = db.get(key)
-    check(visible(j), 'NOT_FOUND')
-    return j
+  check(typeof a.id === 'string' && a.id.length > 0, 'BAD_ARGUMENT')
+  if (name === 'agy_wait') {
+    check(a.timeout_ms === undefined || Number.isInteger(a.timeout_ms), 'BAD_ARGUMENT')
+    return view(await waitFor(() => read(a.id), a.timeout_ms))
   }
-  let j = read()
   if (name === 'agy_cancel')
-    db.tx(() => {
-      j = read()
+    return db.tx(() => {
+      const j = read(a.id)
       if (running(j)) {
         j.cancel = true
-        db.put(key, j)
+        db.put('job:' + a.id, j)
       }
+      return view(j)
     })
-  if (name === 'agy_wait') {
-    const end = Date.now() + Math.max(0, Math.min(a.timeout_ms ?? 20000, 45000))
-    while (running(j) && Date.now() < end) {
-      await new Promise((r) => setTimeout(r, 250))
-      j = read()
-    }
-  }
-  return { ...view(j, name === 'agy_result'), cancellation_requested: !!j.cancel }
+  return view(read(a.id), name === 'agy_result')
 }
 function reconcile(db) {
   db.tx(() => {
@@ -152,7 +243,7 @@ function serve() {
           result = {
             protocolVersion: req.params.protocolVersion,
             capabilities: { tools: {} },
-            serverInfo: { name: 'agy', version: '0.1.0' },
+            serverInfo: { name: 'agy', version },
           }
           break
         case 'ping':
@@ -175,10 +266,13 @@ function serve() {
       }
       send({ jsonrpc: '2.0', id: req.id, result })
     } catch (e) {
+      const code = err(e)
+      const content = [{ type: 'text', text: code }]
+      if (advice[code]) content.push({ type: 'text', text: advice[code] })
       send({
         jsonrpc: '2.0',
         id: req?.id ?? null,
-        result: { isError: true, content: [{ type: 'text', text: err(e) }] },
+        result: { isError: true, content },
       })
     }
   })
