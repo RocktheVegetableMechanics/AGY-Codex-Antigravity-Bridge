@@ -34,6 +34,68 @@ function fixture(t) {
 
 const submission = { task: 'Review the fixture.', model: 'gemini-helium-low', client_key: 'review' }
 
+test('a current list is mandatory before a new job, even for plausible IDs', async (t) => {
+  const { db, invoke } = fixture(t)
+  t.mock.method(cli, 'catalog', async () => [submission.model])
+  t.mock.method(cli, 'prepare', async () => { throw Error('MODEL_UNAVAILABLE') })
+  await assert.rejects(invoke('agy_spawn', submission), /MODEL_LIST_REQUIRED/)
+  const result = await invoke('agy_list_models')
+  assert.equal(result.source, 'live')
+  for (const model of ['gemini-4-helium-low', 'gemini-helium-high', 'gemini-helium']) {
+    await assert.rejects(invoke('agy_spawn', { ...submission, model }), /MODEL_UNAVAILABLE/)
+  }
+  assert.equal(db.all('job').length, 0)
+  assert.equal(db.get('session:codex-session').total, 0)
+  const job = await invoke('agy_spawn', { ...submission, wait: true })
+  assert.equal(job.error, 'MODEL_UNAVAILABLE')
+  await assert.rejects(invoke('agy_spawn', submission, 'second'), /MODEL_LIST_REQUIRED/)
+})
+
+test('cached suggestions require a list call, expire without extension, and cannot replace live preflight', async (t) => {
+  const { invoke } = fixture(t)
+  const start = Date.now()
+  const clock = t.mock.method(Date, 'now', () => start)
+  const list = t.mock.method(cli, 'catalog', async () => [submission.model])
+  await invoke('agy_list_models')
+  list.mock.mockImplementation(async () => { throw Error('NETWORK_ERROR') })
+  clock.mock.mockImplementation(() => start + 120000)
+  const hint = await invoke('agy_list_models', {}, 'next')
+  assert.deepEqual(hint.models, [submission.model])
+  assert.equal(hint.source, 'cache')
+  assert.equal(hint.error, 'NETWORK_ERROR')
+  assert.equal(hint.age_ms, 120000)
+  const prepare = t.mock.method(cli, 'prepare', async () => { throw Error('NETWORK_ERROR') })
+  const launch = t.mock.method(cli, 'launch', () => assert.fail('Unexpected worker launch'))
+  const job = await invoke('agy_spawn', submission, 'next')
+  await new Promise((resolve) => setImmediate(resolve))
+  const failed = await invoke('agy_status', { id: job.task_id }, 'next')
+  assert.equal(failed.error, 'NETWORK_ERROR')
+  assert.match(failed.error_message, /network/i)
+  assert.equal(prepare.mock.callCount(), 1)
+  assert.equal(launch.mock.callCount(), 0)
+  clock.mock.mockImplementation(() => start + 600001)
+  await assert.rejects(invoke('agy_list_models', {}, 'next'), /NETWORK_ERROR/)
+  await assert.rejects(invoke('agy_spawn', { ...submission, client_key: 'another' }, 'next'), /MODEL_LIST_REQUIRED/)
+  assert.equal((await invoke('agy_spawn', submission, 'next')).duplicate, true)
+})
+
+test('failed auth invalidates cached models and revoked catalog replies cannot authorize a new turn', async (t) => {
+  const { invoke } = fixture(t)
+  const list = t.mock.method(cli, 'catalog', async () => [submission.model])
+  await invoke('agy_list_models')
+  for (const code of ['AUTH_REQUIRED', 'NETWORK_ERROR']) {
+    list.mock.mockImplementation(async () => { throw Error(code) })
+    await assert.rejects(invoke('agy_list_models'), new RegExp(code))
+  }
+  let complete
+  list.mock.mockImplementation(() => new Promise((resolve) => { complete = resolve }))
+  const pending = invoke('agy_list_models')
+  await invoke('agy_list', {}, 'next')
+  complete([submission.model])
+  await assert.rejects(pending, /REVOKED/)
+  await assert.rejects(invoke('agy_spawn', submission, 'next'), /MODEL_LIST_REQUIRED/)
+})
+
 test('tool schemas offer a minimal review and continuation with exact model selection', () => {
   const schemas = new Map(tools.map(({ name, inputSchema }) => [name, inputSchema]))
   assert.equal(schemas.size, 9)
@@ -55,6 +117,8 @@ test('spawn defaults to review in the ticket workspace and an optional wait pres
   )
   const launch = t.mock.method(cli, 'launch', () => assert.fail('Unexpected worker launch'))
   await assert.rejects(invoke('agy_spawn', { ...submission, wait: 'true' }), /BAD_ARGUMENT/)
+  t.mock.method(cli, 'catalog', async () => [submission.model])
+  await invoke('agy_list_models')
   const initial = await invoke('agy_spawn', submission)
   let waited
   try {
@@ -89,6 +153,8 @@ test('resume preserves the original directory, mode, model and conversation in a
     throw Error('QUOTA_EXHAUSTED')
   })
   t.mock.method(cli, 'launch', () => assert.fail('Unexpected worker launch'))
+  t.mock.method(cli, 'catalog', async () => [submission.model])
+  await invoke('agy_list_models')
   const original = await invoke('agy_spawn', {
     ...submission,
     cwd: dir,

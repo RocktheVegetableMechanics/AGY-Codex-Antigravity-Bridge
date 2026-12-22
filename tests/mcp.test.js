@@ -94,7 +94,7 @@ test('offline MCP README review and cross-turn follow-up', { timeout: 30000 }, a
   const init = await rpc('initialize', {
     protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'offline-fixture', version: '1' },
   })
-  assert.equal(init.serverInfo.version, '0.2.1')
+  assert.equal(init.serverInfo.version, '0.2.2')
   server.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
   const { tools } = await rpc('tools/list')
   assert.equal(tools.length, 9)
@@ -102,7 +102,6 @@ test('offline MCP README review and cross-turn follow-up', { timeout: 30000 }, a
   assert.deepEqual([...spawnTool.inputSchema.required].sort(), ['client_key', 'model', 'task'])
 
   // The host supplies structured arguments without forwarding a UserPromptSubmit event.
-  assert.deepEqual((await call('agy_list_models', {})).models, [model])
   const request = {
     task: '评审 README 安装步骤是否清楚。',
     client_key: 'readme',
@@ -113,6 +112,51 @@ test('offline MCP README review and cross-turn follow-up', { timeout: 30000 }, a
   const unsigned = await rpc('tools/call', { name: 'agy_spawn', arguments: request })
   assert.equal(unsigned.isError, true)
   assert.equal(unsigned.content[0].text, 'NO_TRUSTED_HOOK')
+  async function blocked(args, code) {
+    const result = await rpc('tools/call', { name: 'agy_spawn', arguments: sign('agy_spawn', args) })
+    assert.equal(result.isError, true)
+    assert.equal(result.content[0].text, code)
+  }
+  await blocked(request, 'MODEL_LIST_REQUIRED')
+  const fault = path.join(local, 'fault.json')
+  const inject = (command, fields) => fs.writeFileSync(fault, JSON.stringify({ command, calls: 0, ...fields }))
+  const calls = () => JSON.parse(fs.readFileSync(fault)).calls
+  for (const [command, fields, code, count] of [
+    ['login', { stderr: 'Post "https://example.invalid": EOF BRIDGE_SECRET' }, 'NETWORK_ERROR', 2],
+    ['login', { success: true, out: 'Not signed in' }, 'AUTH_REQUIRED', 1],
+    ['login', { stderr: 'invalid_grant: token revoked' }, 'AUTH_REQUIRED', 1],
+    ['models', { error: { code: 'ENOENT' } }, 'CLI_UNAVAILABLE', 1],
+    ['models', { error: { killed: true } }, 'CLI_TIMEOUT', 1],
+    ['models', { stderr: 'BRIDGE_SECRET' }, 'CLI_FAILED', 1],
+    ['models', { success: true, out: 'unsupported-model' }, 'MODEL_CATALOG_EMPTY', 1],
+  ]) {
+    inject(command, fields)
+    const name = 'agy_list_models'
+    const result = await rpc('tools/call', { name, arguments: sign(name, {}) })
+    assert.equal(result.isError, true)
+    assert.equal(result.content[0].text, code)
+    if (code !== 'MODEL_CATALOG_EMPTY') assert.equal(result.content[1].text, 'CLI stage: ' + command)
+    assert.doesNotMatch(JSON.stringify(result), /BRIDGE_SECRET|example\.invalid/)
+    assert.equal(calls(), count)
+  }
+  inject('models', { stderr: 'connection reset by peer', once: true })
+  assert.deepEqual(await call('agy_list_models', {}), { models: [model], source: 'live' })
+  assert.equal(calls(), 2)
+  await blocked({ ...request, model: 'gemini-4-helium-low' }, 'MODEL_UNAVAILABLE')
+  assert.deepEqual(await call('agy_list', {}), [])
+  inject('models', { stderr: 'unexpected EOF' })
+  assert.equal((await call('agy_list_models', {})).source, 'cache')
+  assert.equal(calls(), 2)
+  const failed = await call('agy_spawn', { ...request, client_key: 'offline', wait: true })
+  assert.equal(failed.error, 'NETWORK_ERROR')
+  assert.equal(failed.error_stage, 'models')
+  assert.equal(calls(), 4)
+  inject('usage', { stderr: 'quota exhausted: EOF' })
+  const limited = await call('agy_spawn', { ...request, client_key: 'limit', wait: true })
+  assert.equal(limited.error, 'QUOTA_EXHAUSTED')
+  assert.equal(limited.error_stage, 'usage')
+  assert.equal(calls(), 1)
+  inject('usage', { stderr: 'TLS handshake timeout', once: true })
   const queued = await call('agy_spawn', request)
   assert.equal(queued.mode, 'review')
   assert.equal(queued.model, model)
@@ -120,6 +164,8 @@ test('offline MCP README review and cross-turn follow-up', { timeout: 30000 }, a
   const id = queued.task_id
   const waited = await call('agy_wait', { id, timeout_ms: 8000 })
   assert.equal(waited.state, 'succeeded', waited.error)
+  assert.equal(calls(), 2)
+  fs.unlinkSync(fault)
   const result = await call('agy_result', { id })
   assert.equal(result.report, `The README says “${evidence}” but omits how to open PowerShell.`)
   const retried = await call('agy_spawn', { ...request, wait: true })

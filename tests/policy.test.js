@@ -113,7 +113,9 @@ function ctx(t, first = true) {
     invoke({ hook_event_name: 'PreToolUse', tool_name: 'mcp__agy__' + name, tool_input: a, ...fields })
       .hookSpecificOutput
   const proof = (name, a, fields) => authorize(db, name, sign(name, a, fields).updatedInput).p
-  return { cwd, db, p: first ? proof('agy_spawn', args) : null, args, invoke, sign, proof }
+  const p = first ? proof('agy_spawn', args) : null
+  if (p) require('./listed.cjs')(db, p, args.model)
+  return { cwd, db, p, args, invoke, sign, proof }
 }
 test('A02/A06 parallel workers and one exact follow-up in a later turn', async (t) => {
   const { db, p, args, invoke, proof } = ctx(t)

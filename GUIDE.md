@@ -34,26 +34,38 @@ Codex 保存返回的任务编号。用户可以说“列一下 Gemini 的任务
 | 工具 | 用途 |
 | --- | --- |
 | `agy_check` | 在排错或用户要求诊断时检查官方 CLI、登录、模型数量、运行限制和本机开发开关。 |
-| `agy_list_models` | 需要选择模型或解析型号时，查询可用 Gemini 型号及准确档位。指定的型号不可用时，向用户报告并请其选择。 |
+| `agy_list_models` | 每轮首次新建任务前必调。复制列表中的完整 ID。指定型号不可用时，向用户报告并请其选择。 |
 | `agy_spawn` | 传入 `task`、精确 `model` 和 `client_key`。可附 `scope`、`deliverables`、`files`、`timeout_ms`。`cwd` 默认当前项目，`mode` 默认 `review`。 |
 | `agy_resume` | 传入上一任务的 `id`、新 `task` 和新 `client_key`。可附额外的范围、交付物、文件和运行时限选项。 |
 | `agy_wait` / `agy_status` | 按 `id` 等待或查看状态。一次等待默认 20 秒，最长 45 秒。短等待结束时，运行中的任务会继续。 |
 | `agy_result` | 按 `id` 获取报告、用量、错误和可用的 Git 状态摘要。 |
 | `agy_cancel` / `agy_list` | 按 `id` 请求取消，再查状态确认已停止，或列出当前 Codex 会话和项目的任务。 |
 
-委派前无需固定跑诊断和模型列表。桥接插件每次实际派发时检查 CLI、精确型号、个人套餐确认、Credits 设置和剩余额度。`agy_spawn` 与 `agy_resume` 默认异步，可设 `wait: true` 和 `wait_timeout_ms` 短暂等待。后续工具把返回的 `task_id` 作为 `id`。同一轮次内重复提交相同 `client_key` 和工作参数会返回原任务。每轮最多派发 8 次，其中续问最多 4 次，最多 3 个任务同时运行。单次执行默认 45 分钟，轮次最长 4 小时，任务历史保留 24 小时。Codex 应核对原始证据、实际差异和相关测试，再汇报结果。
+每轮新建任务前，先调用 `agy_list_models`。例如，列表中的 Helium Low 为 `gemini-helium-low`，不要自行插入版本号。同轮多个任务可共用有效列表。未查询、已过期或型号不在列表中时，插件在创建任务前拒绝请求，不占用派发名额。续问沿用原型号，无需重新选型。诊断工具 `agy_check` 不代替查表。
+
+查表优先返回实时结果（`source: live`）。插件在本地任务库中按 Codex 会话和项目保存最近一次成功查表的型号 ID 和有效期。临时网络错误时，10 分钟内的列表可作为提示（`source: cache`、`age_ms`、`error: NETWORK_ERROR`），读取不会延长有效期。其他查表错误会清除该列表。新任务和续问启动前均实时检查 CLI、登录、精确型号、个人套餐确认、Credits 设置和剩余额度。实时检查失败则停止。
+
+只有登录状态、型号和用量这三种只读查询在识别到临时网络错误时会等待 0.5 秒，最多重试一次，两次共用每条命令的 30 秒预算。登录失效、额度不足或未知错误不会触发重试。模型任务永不自动重发。
+
+`agy_spawn` 与 `agy_resume` 默认异步，可设 `wait: true` 和 `wait_timeout_ms` 短暂等待。后续工具把返回的 `task_id` 作为 `id`。同一轮次内重复提交相同 `client_key` 和工作参数会返回原任务。每轮最多派发 8 次，其中续问最多 4 次，最多 3 个任务同时运行。单次执行默认 45 分钟，轮次最长 4 小时，任务历史保留 24 小时。Codex 应核对原始证据、实际差异和相关测试，再汇报结果。
 
 ## 排错、升级和卸载
 
+只读查询出错时，查看 `CLI stage` 或任务的 `error_stage`。其中 `login`、`models`、`usage` 分别对应登录状态、型号列表和额度查询。`worker` 表示已经启动执行进程，不能据此推断模型已收到任务。
+
 | 现象 | 检查方法 |
 | --- | --- |
-| `NO_TRUSTED_HOOK` / `REVOKED` | 用 `Inspect` 检查四个钩子。必要时重新审阅并信任。若宿主确认期间票据已过期，重新发起所需调用。已结束的轮次需要在新轮次操作。 |
+| `NO_TRUSTED_HOOK` / `REVOKED` | 用 `Inspect` 检查四个钩子。升级后钩子路径会随版本改变。如果显示 `modified`，在 Codex 的 Hooks 中逐项审阅后信任。旧会话可能仍使用旧的钩子状态，请开启新会话。若宿主确认期间票据已过期，重新发起所需调用。已结束的轮次需要在新轮次操作。 |
 | `DEVELOP_NOT_ENABLED` | 运行 `Inspect` 检查本机开关，按需运行 `EnableDevelopment`。 |
-| `CLI_UNAVAILABLE` / `AUTH_REQUIRED` | 检查官方程序和网络，用官方 CLI 查看登录状态 `agy login --status`。 |
+| `NETWORK_ERROR` | 到 Google 的连接中断或暂时不可用。检查网络，使用 `agy models` 核对恢复情况。无需据此重装或重新登录。 |
+| `CLI_UNAVAILABLE` | 检查官方 CLI 的安装位置及可执行文件。 |
+| `AUTH_REQUIRED` | 用 `agy login --status` 检查登录，必要时在官方 CLI 中重新登录。 |
+| `CLI_TIMEOUT` / `CLI_FAILED` | 本地命令超时或返回其他错误。检查 `agy login --status`、`agy models` 和 `agy usage --json`，请勿公开原始输出。 |
 | `UNTRUSTED_CLI` / `UNVERIFIED_CLI_VERSION` / `CLI_CHANGED` | 检查安装路径、Google 签名和版本。新的 CLI 版本需更新桥接兼容性验证。 |
 | `BILLING_UNVERIFIED` / `QUOTA_EXHAUSTED` | 确认当前为个人登录，在官方 `/config` 检查 **Use AI Credits** 已关闭。用 `agy usage --json` 查看额度和重置时间。切换账号前应卸载并重新确认套餐。 |
 | `GUARD_FAILED` / `REVIEW_HOOKS_UNVERIFIED` | 核对 PowerShell 7、Windows Job Object 和 Antigravity CLI 的全局钩子配置。 |
-| `MODEL_UNAVAILABLE` | 用 `agy_list_models` 核对精确型号和档位。 |
+| `MODEL_LIST_REQUIRED` / `MODEL_UNAVAILABLE` | 本轮缺少有效列表或请求的型号不可用。用 `agy_list_models` 重新核对精确型号和档位。 |
+| `MODEL_CATALOG_EMPTY` | 用 `agy models` 核对当前账户是否有插件支持的 Gemini 型号。 |
 | `BAD_RESUME` / `WRONG_SESSION` | 核对当前项目、任务编号和原 Antigravity 会话。续问应指向原任务链中尚未继续的最后一个可恢复任务。 |
 | 宿主提示 `approval unavailable` | 使用支持交互确认的 Codex，或按用户意愿检查本插件的逐工具预授权。 |
 | 安装时提示 `failed to back up plugin cache entry` | 先关闭仍在使用该版本插件的 Codex 会话或进程，再重试安装。若只需要修改开发开关，直接运行 `EnableDevelopment` 或 `DisableDevelopment`。 |

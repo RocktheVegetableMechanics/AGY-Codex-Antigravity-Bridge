@@ -15,7 +15,7 @@ const probe = process.argv.includes('--denial-probe')
 if (probe && develop) throw Error('Test restricted to review')
 if (develop && !developmentEnabled({})) throw Error('Development mode requires local opt-in')
 const db = open()
-const base = fs.mkdtempSync(path.join(os.tmpdir(), 'Agy audit '))
+const base = real(fs.mkdtempSync(path.join(os.tmpdir(), 'Agy audit ')))
 const cwd = path.join(base, 'demo')
 fs.mkdirSync(cwd)
 const event = { session_id: randomUUID(), turn_id: randomUUID(), cwd: real(cwd) }
@@ -51,6 +51,10 @@ async function collect(a) {
   return id
 }
 async function main() {
+  const model = process.argv.includes('--helium') ? 'gemini-helium-low' : 'gemini-4-neon-low'
+  const catalog = await invoke('agy_list_models', {})
+  console.log({ source: catalog.source, count: catalog.models.length, model })
+  if (!catalog.models.includes(model)) throw Error('MODEL_UNAVAILABLE')
   const req = {
     scope: 'Synthetic sum.cjs and test.cjs only',
     deliverables: 'Concise findings with test evidence. Max 70 words.',
@@ -58,7 +62,7 @@ async function main() {
   const id = await collect({
     ...req,
     cwd,
-    model: 'gemini-4-neon-low',
+    model,
     mode,
     client_key: 'first',
     files: ['sum.cjs', 'test.cjs'],

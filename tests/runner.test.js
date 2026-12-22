@@ -32,6 +32,7 @@ function fixture(t) {
       tool_input: input,
     }).hookSpecificOutput.updatedInput
     const { p, input: authorized } = authorize(db, name, signed)
+    if (!input.id) require('./listed.cjs')(db, p, args.model)
     return { ...reserve(db, p, authorized), p }
   }
   function finish(job) {
