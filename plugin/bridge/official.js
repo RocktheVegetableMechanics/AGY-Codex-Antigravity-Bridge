@@ -12,7 +12,7 @@ const shell = path.join(
   'v1.0',
   'powershell.exe',
 )
-const ver = '1.6.1'
+const verifiedVersions = new Set(['1.6.1', '1.6.2'])
 function env() {
   const safe = {}
   for (const k of [
@@ -58,7 +58,7 @@ function command(file, args, negative = false) {
 function trust(actual, signature, version, help) {
   check(actual.toLowerCase() === exe.toLowerCase() && signature === 'Google LLC', 'UNTRUSTED_CLI')
   check(
-    version === ver &&
+    verifiedVersions.has(version) &&
       [
         '--settings',
         '--model',

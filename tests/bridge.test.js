@@ -70,6 +70,30 @@ test('P1 official path, signer, interface', () => {
   ])
     assert.throws(() => cli.trust(...input))
 })
+test('P1 both verified CLI versions require the official signature and every bridge option', () => {
+  const flags = [
+    '--settings',
+    '--model',
+    '--disable-slash-commands',
+    '--conversation',
+    '--input-format',
+    '--output-format',
+    '--print-timeout',
+  ]
+  const help = flags.join(' ')
+  for (const version of ['1.6.1', '1.6.2']) {
+    cli.trust(cli.exe, 'Google LLC', version, help)
+    assert.throws(() => cli.trust(cli.exe, 'invalid', version, help), /UNTRUSTED_CLI/)
+    assert.throws(() => cli.trust('fake', 'Google LLC', version, help), /UNTRUSTED_CLI/)
+    for (const flag of flags)
+      assert.throws(
+        () => cli.trust(cli.exe, 'Google LLC', version, help.replace(flag, '')),
+        /UNVERIFIED_CLI_VERSION/,
+      )
+  }
+  for (const version of ['1.6.0', '1.6.2-beta', '1.6.3', '1.7.0'])
+    assert.throws(() => cli.trust(cli.exe, 'Google LLC', version, help), /UNVERIFIED_CLI_VERSION/)
+})
 test('A05/P5 source, credit override ignored, quota exhausted and no fallback', () => {
   const quota = ['gemini-weekly', 'gemini-5h'].map((id) => ({ id, remaining_fraction: 0.5 }))
   for (const mode of ['review', 'develop']) {

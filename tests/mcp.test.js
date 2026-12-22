@@ -94,7 +94,7 @@ test('offline MCP README review and cross-turn follow-up', { timeout: 30000 }, a
   const init = await rpc('initialize', {
     protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'offline-fixture', version: '1' },
   })
-  assert.equal(init.serverInfo.version, '0.2.0')
+  assert.equal(init.serverInfo.version, '0.2.1')
   server.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
   const { tools } = await rpc('tools/list')
   assert.equal(tools.length, 9)

@@ -6,7 +6,7 @@ Delegate engineering tasks from Codex on Windows to Gemini in the official Antig
 
 ## 安装
 
-需要 Windows x64、Node.js 24 或更高版本、PowerShell 7、Git for Windows、支持插件和钩子的 Codex，以及 Google 签名的 Antigravity CLI 1.6.1。先在 Antigravity CLI 登录已确认的个人套餐，在交互界面输入 `/config`，关闭 **Use AI Credits**。保留本地仓库，Codex 将它用作 marketplace 来源。
+需要 Windows x64、Node.js 24 或更高版本、PowerShell 7、Git for Windows、支持插件和钩子的 Codex，以及 Google 签名的 Antigravity CLI 1.6.1 或 1.6.2。先在 Antigravity CLI 登录已确认的个人套餐，在交互界面输入 `/config`，关闭 **Use AI Credits**。保留本地仓库，Codex 将它用作 marketplace 来源。
 
 克隆仓库并安装插件。
 
@@ -22,7 +22,7 @@ pwsh -NoProfile -File scripts/local.ps1 Install -PersonalPlan
 pwsh -NoProfile -File scripts/local.ps1 Inspect
 ```
 
-确认 `Inspect` 列出 v0.2.0、四个已信任钩子、两个技能和九个 MCP 工具，然后在目标项目开启新会话。安装和 `Inspect` 不运行模型推理。
+确认 `Inspect` 列出 v0.2.1、四个已信任钩子、两个技能和九个 MCP 工具，然后在目标项目开启新会话。安装和 `Inspect` 不运行模型推理。
 
 ## 使用
 
