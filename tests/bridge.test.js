@@ -31,6 +31,7 @@ function fixture(t) {
       .updatedInput
   }
   const { p } = authorize(db, 'agy_spawn', sign('agy_spawn', args))
+  require('./listed.cjs')(db, p, args.model)
   return { db, p, args, post, sign, cwd }
 }
 test('A01 signed tool input is bound to the tool and cannot be forged or replayed', async (t) => {

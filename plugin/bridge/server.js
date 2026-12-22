@@ -1,8 +1,9 @@
 'use strict'
 const { createInterface } = require('node:readline')
 const { version } = require('../.codex-plugin/plugin.json')
-const { open, authorize, requireThat: check, limits } = require('./store')
+const { open, authorize, grant, requireThat: check, limits } = require('./store')
 const cli = require('./official')
+const { listModels } = require('./catalog')
 const { reserve, run, running, err, developmentEnabled } = require('./runner')
 const string = (description) => ({ type: 'string', description })
 const id = { id: string('Task ID returned as task_id by this bridge.') }
@@ -56,7 +57,7 @@ const tools = [
   ),
   tool(
     'list_models',
-    'List exact Gemini model identifiers available through the verified Antigravity CLI.',
+    'Required before new tasks each turn. Copy exact IDs. Cached suggestions during network failures are not proof of availability.',
   ),
   tool(
     'spawn',
@@ -64,7 +65,7 @@ const tools = [
     {
       ...brief,
       cwd: string('Absolute working directory. Defaults to the current Codex workspace.'),
-      model: string('Exact model identifier returned by agy_list_models.'),
+      model: string('First call agy_list_models this turn. Copy one exact ID from its latest list. Never construct an ID.'),
       mode: {
         enum: ['review', 'develop'],
         type: 'string',
@@ -106,6 +107,11 @@ const advice = {
   BILLING_UNVERIFIED: 'Check the personal-plan confirmation, disable credit usage and custom providers, and verify quota metadata.',
   BUDGET_LIMIT: 'Wait for an active task to finish or check the task and resume limits for this session.',
   CLI_UNAVAILABLE: 'Check the installation of the supported Antigravity CLI and run agy_check.',
+  CLI_FAILED: 'A local CLI check failed. Inspect agy login --status and agy models locally.',
+  CLI_TIMEOUT: 'A CLI check timed out. Check local responsiveness and connectivity.',
+  NETWORK_ERROR: 'Check network connectivity to Google. Do not assume the CLI is missing or the login has expired.',
+  MODEL_CATALOG_EMPTY: 'No supported Gemini IDs found. Inspect agy models and check bridge compatibility.',
+  MODEL_LIST_REQUIRED: 'Call agy_list_models in this turn before submitting a new task. Copy an exact ID.',
   DEVELOP_NOT_ENABLED: 'Enable the local development opt-in only if the user authorizes local commands and writes.',
   INVALID_KEY: 'Use a client_key of 1–96 letters, digits, underscores, hyphens or periods.',
   KEY_CONFLICT: 'Retry with the original inputs or use a new client_key for different work.',
@@ -135,6 +141,7 @@ function view(j, result = false) {
     elapsed_ms: elapsed ?? Date.now() - start,
     steps,
     error,
+    error_stage: j.errorStage,
     error_message: error && advice[error],
     tokens,
     parent,
@@ -175,7 +182,7 @@ async function call(db, name, args) {
     return j
   }
   if (name === 'agy_check') {
-    const { models, ...verified } = await cli.inspectCatalog()
+    const { models, ...verified } = await cli.inspectCatalog(() => grant(db, p))
     return {
       ...verified,
       models: models.length,
@@ -187,7 +194,7 @@ async function call(db, name, args) {
       development_enabled: developmentEnabled(db),
     }
   }
-  if (name === 'agy_list_models') return { models: await cli.catalog() }
+  if (name === 'agy_list_models') return listModels(db, p)
   if (name === 'agy_list')
     return jobs()
       .filter(visible)
@@ -268,6 +275,7 @@ function serve() {
     } catch (e) {
       const code = err(e)
       const content = [{ type: 'text', text: code }]
+      if (e.stage) content.push({ type: 'text', text: 'CLI stage: ' + e.stage })
       if (advice[code]) content.push({ type: 'text', text: advice[code] })
       send({
         jsonrpc: '2.0',

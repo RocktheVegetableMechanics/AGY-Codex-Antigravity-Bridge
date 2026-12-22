@@ -7,6 +7,8 @@ const { createInterface } = require('node:readline')
 const { randomUUID } = require('node:crypto')
 const { home, grant, hash, requireThat: check, overlaps, real, limits } = require('./store')
 const cli = require('./official')
+const { requireListed } = require('./catalog')
+const { diagnostic } = require('./diagnostics')
 const risky =
   /-----BEGIN [^\n]*PRIVATE KEY|(?:api[_-]?key|access[_-]?token|password|secret|authorization)\s*[:=]|(?:ya29\.|ghp_|sk-|AIza)[\w.-]{10,}|Bearer\s+\S+|BRIDGE_SECRET/i
 const proxyOrRecursion =
@@ -218,6 +220,7 @@ function reserve(db, p, a) {
     const mode = prior ? prior.mode : requestedMode
     const model = prior ? prior.model : a.model
     check(typeof model === 'string' && cli.modelPattern.test(model), 'MODEL_UNAVAILABLE')
+    if (!prior) requireListed(db, p, model)
     check(mode === 'review' || mode === 'develop', 'DENIED')
     if (mode === 'develop') check(developmentEnabled(db), 'DEVELOP_NOT_ENABLED')
     const requested = prior ? prior.cwd : requestedCwd
@@ -293,7 +296,7 @@ function interpret(event, j) {
     check(!j.final, 'MULTIPLE_RESULTS')
     check(
       result.status === 'SUCCESS' && result.response?.trim(),
-      /quota|exhaust|limit/i.test(result.error) ? 'QUOTA_EXHAUSTED' : 'INVALID_RESULT',
+      diagnostic(result.error) || (/quota|exhaust|limit/i.test(result.error) ? 'QUOTA_EXHAUSTED' : 'INVALID_RESULT'),
     )
     check(result.conversation_id === j.conversation, 'WRONG_SESSION')
     j.final = true
@@ -345,7 +348,7 @@ async function run(db, p, j, a, driver = cli) {
         fail(err(e))
       }
     }, 700)
-    const proof = await driver.prepare(j.mode, j.model)
+    const proof = await driver.prepare(j.mode, j.model, active)
     check(proof.opts.useG1Credits === false, 'BILLING_UNVERIFIED')
     active()
     if (review) {
@@ -399,7 +402,9 @@ async function run(db, p, j, a, driver = cli) {
         send()
       }
     })
+    let workerError
     child.stderr.on('data', (d) => {
+      workerError ||= diagnostic(d.toString())
       if (/denied|approval required|permission required/i.test(d.toString())) j.denied = true
     })
     const lines = createInterface({ input: child.stdout })
@@ -417,11 +422,12 @@ async function run(db, p, j, a, driver = cli) {
     await guarded
     check(!fault, fault)
     if (review) check(fs.readdirSync(j.snapshot).length === 0, 'REVIEW_DIR_CHANGED')
-    check(exit === 0 && sent && j.final, 'INCOMPLETE')
+    check(exit === 0 && sent && j.final, workerError || 'INCOMPLETE')
     active()
     j.state = j.denied ? 'partial' : 'succeeded'
   } catch (e) {
     j.error = fault || err(e)
+    j.errorStage = e.stage || (child ? 'worker' : undefined)
     j.state =
       { CANCELLED: 'cancelled', REVOKED: 'cancelled', TIMED_OUT: 'timed_out' }[j.error] || 'failed'
     child?.kill()

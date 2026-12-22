@@ -4,6 +4,7 @@ const fs = require('node:fs'),
   path = require('node:path')
 const { execFile, spawn } = require('node:child_process')
 const { home, requireThat: check, real } = require('./store')
+const { diagnostic, readMetadata } = require('./diagnostics')
 const exe = path.join(os.homedir(), 'AppData', 'Local', 'agy', 'bin', 'agy.exe')
 const shell = path.join(
   process.env.SystemRoot || 'C:\\Windows',
@@ -41,19 +42,34 @@ function env() {
   safe.CODEX_SUBAGENT_BRIDGE_TASK_ID = 'agy-child'
   return safe
 }
-function command(file, args, negative = false) {
+function command(file, args, negative = false, timeout = 30000) {
   return new Promise((resolve, reject) => {
     execFile(
       file,
       args,
-      { cwd: home, env: env(), windowsHide: true, timeout: 30000, maxBuffer: 512000 },
+      { cwd: home, env: env(), windowsHide: true, timeout, maxBuffer: 512000 },
       (error, out, err) => {
         if (negative) return resolve(Boolean(error && /invalid value.*useG1Credits/i.test(err + out)))
-        if (error) return reject(new Error('CLI_UNAVAILABLE'))
+        if (error) {
+          if (error.code === 'ENOENT') return reject(Error('CLI_UNAVAILABLE'))
+          if (error.killed) return reject(Error('CLI_TIMEOUT'))
+          return reject(Error(diagnostic(err + '\n' + out) || 'CLI_FAILED'))
+        }
+        if (args[0] === 'login' && /\b(?:not (?:signed|logged) in|logged out|login required)\b/i.test(out))
+          return reject(Error('AUTH_REQUIRED'))
         resolve(out.trim())
       },
     ).stdin.end()
   })
+}
+async function metadata(args, active) {
+  try {
+    return await readMetadata((timeout) => command(exe, args, false, timeout), active)
+  } catch (error) {
+    // Only the fixed operation name is safe to return to the host.
+    error.stage = args[0]
+    throw error
+  }
 }
 function trust(actual, signature, version, help) {
   check(actual.toLowerCase() === exe.toLowerCase() && signature === 'Google LLC', 'UNTRUSTED_CLI')
@@ -107,21 +123,20 @@ async function verify() {
   return { exe, version, signer: sig }
 }
 const modelPattern = /^gemini-(4-(neon|carbon|hydrogen)|helium)-(low|medium|high|xhigh)$/
-async function inspectCatalog() {
+async function inspectCatalog(active) {
   const cfg = userConfig()
   check(!cfg.modelProvider && !cfg.customModelsConfig, 'BILLING_UNVERIFIED')
   const verified = await verify()
-  await command(exe, ['login', '--status']).catch(() => {
-    throw Error('AUTH_REQUIRED')
-  })
-  const models = (await command(exe, ['models']))
+  await metadata(['login', '--status'], active)
+  const models = (await metadata(['models'], active))
     .split(/\r?\n/)
     .map((x) => x.split('\t')[0].trim())
     .filter((x) => modelPattern.test(x))
+  check(models.length, 'MODEL_CATALOG_EMPTY')
   return { ...verified, models }
 }
-async function catalog() {
-  return (await inspectCatalog()).models
+async function catalog(active) {
+  return (await inspectCatalog(active)).models
 }
 function billing(config, settings, buckets, personal, validated) {
   check(
@@ -155,10 +170,10 @@ function settings(mode, cfg) {
     permissions: { ...cfg.permissions, deny: [...new Set([...(cfg.permissions?.deny || []), ...deny])] },
   }
 }
-async function prepare(mode, model) {
+async function prepare(mode, model, active) {
   const image = fs.statSync(exe, { throwIfNoEntry: false })
   check(image?.isFile(), 'CLI_UNAVAILABLE')
-  const models = await catalog()
+  const models = await catalog(active)
   check(models.includes(model), 'MODEL_UNAVAILABLE')
   const cfg = userConfig()
   const opts = settings(mode, cfg)
@@ -177,7 +192,7 @@ async function prepare(mode, model) {
     ],
     true,
   )
-  const usage = JSON.parse(await command(exe, ['usage', '--json']))
+  const usage = JSON.parse(await metadata(['usage', '--json'], active))
   const buckets = usage.command?.data?.groups?.find((g) => g.name === 'Gemini Models')?.buckets
   billing(cfg, opts, buckets, personal(), validated)
   return {

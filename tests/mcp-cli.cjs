@@ -76,6 +76,19 @@ if (require.main === module) {
   const guard = path.join(process.env.ProgramFiles, 'PowerShell', '7', 'pwsh.exe')
   const { execFile, spawn } = cp
   cp.execFile = (file, args, options, callback) => {
+    const fault = path.join(process.env.LOCALAPPDATA, 'fault.json')
+    if (file === exe && fs.existsSync(fault)) {
+      const data = JSON.parse(fs.readFileSync(fault))
+      if (args[0] === data.command) {
+        data.calls++
+        fs.writeFileSync(fault, JSON.stringify(data))
+        if (!data.once || data.calls === 1) {
+          const error = data.success ? null : Object.assign(Error('BRIDGE_SECRET'), data.error)
+          queueMicrotask(() => callback(error, data.out || '', data.stderr || ''))
+          return { stdin: { end() {} } }
+        }
+      }
+    }
     if (file === exe) return execFile(process.execPath, [__filename, ...args], options, callback)
     assert.match(args.at(-1), /Get-AuthenticodeSignature/)
     return execFile(process.execPath, [__filename, '--fixture-signature'], options, callback)

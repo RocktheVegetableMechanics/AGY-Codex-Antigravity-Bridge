@@ -22,18 +22,21 @@ pwsh -NoProfile -File scripts/local.ps1 Install -PersonalPlan
 pwsh -NoProfile -File scripts/local.ps1 Inspect
 ```
 
-确认 `Inspect` 列出 v0.2.1、四个已信任钩子、两个技能和九个 MCP 工具，然后在目标项目开启新会话。安装和 `Inspect` 不运行模型推理。
+确认 `Inspect` 列出 v0.2.2、四个已信任钩子、两个技能和九个 MCP 工具，然后在目标项目开启新会话。安装和 `Inspect` 不运行模型推理。
 
 ## 使用
 
 用平时的语言提出明确委派。Codex 根据会话上下文识别请求，支持在同一会话里指代前面的任务。
 
 - “可以请 Gemini 看一下 `src/parser.js` 为什么漏掉空输入吗？给我一个失败用例和修复建议。”
+- “请用 Helium Low 只读评审这段测试，看看遗漏了哪些边界条件。”
 - “Use Gemini Neon High and Carbon High to review this diff independently.”
 - “さっきのレビューの続きで、空入力のケースも確認してもらえますか？”
 - “刚才的 Gemini 任务怎么样了？”或“取消刚才那个评审。”
 
 默认由用户提出委派，执行模式默认只读。可以在会话指示或项目 `AGENTS.md` 中设定主动只读协助或每次委派前先询问的偏好。也可直接选用 `delegate-to-agy` 和 `agy-cross-review`。模型可以用人能读懂的名称指定，Codex 会从当前可用列表匹配准确型号和档位。
+
+每轮首次新建任务前，Codex 先查询 `agy_list_models`，从返回结果复制准确 ID。例如 Helium Low 对应 `gemini-helium-low`。遇到临时网络故障，近期列表可辅助选择，实际派发仍需通过实时核验。
 
 **开发委派需要明确请求并在本机启用开发。** 已安装时运行 `pwsh -NoProfile -File scripts/local.ps1 EnableDevelopment`，关闭时将命令末尾替换为 `DisableDevelopment`。开发进程可以以当前用户权限执行命令并写入工作区之外的文件。评审只把选定材料作为文本提供给 Gemini。委派内容由 Google 处理，请只发送获准对外传输的材料。宿主确认、开发开关、升级和排错见[使用与维护指南](GUIDE.md)。
 
