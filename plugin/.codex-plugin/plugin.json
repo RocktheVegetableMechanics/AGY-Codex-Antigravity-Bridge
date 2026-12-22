@@ -1,6 +1,6 @@
 {
   "name": "agy-subagent-bridge",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Delegate scoped project reviews and development tasks to the local Google Antigravity CLI on Windows.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
