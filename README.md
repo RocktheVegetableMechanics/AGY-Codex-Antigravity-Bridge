@@ -6,9 +6,13 @@ Delegate engineering tasks from Codex on Windows to Gemini in the official Antig
 
 ## 安装
 
+已安装过插件？请直接看[从旧版升级](#从旧版升级)。
+
 需要 Windows x64、Node.js 24 或更高版本、PowerShell 7、Git for Windows、支持插件和钩子的 Codex，以及 Google 签名的 Antigravity CLI 1.6.1 或 1.6.2。先在 Antigravity CLI 登录已确认的个人套餐，在交互界面输入 `/config`，关闭 **Use AI Credits**。保留本地仓库，Codex 将它用作 marketplace 来源。
 
-克隆仓库并安装插件。
+### 首次安装
+
+在准备长期保留仓库的目录中运行以下命令。`-PersonalPlan` 表示你已确认使用个人套餐并关闭了 **Use AI Credits**。
 
 ```powershell
 git clone https://github.com/RocktheVegetableMechanics/AGY-Codex-Antigravity-Bridge.git
@@ -16,7 +20,22 @@ cd AGY-Codex-Antigravity-Bridge
 pwsh -NoProfile -File scripts/local.ps1 Install -PersonalPlan
 ```
 
-在 Codex 设置 → Hooks 或 CLI 的 `/hooks` 审阅并信任本插件的四个钩子 `PreToolUse`、`Stop`、`Interrupt` 和 `SessionEnd`。信任后回到 PowerShell 检查加载情况。
+安装后继续[确认钩子和版本](#确认钩子和版本)。
+
+### 从旧版升级
+
+先结束或取消正在运行的 AGY 任务。在**首次安装时克隆的仓库根目录**打开 PowerShell，确认当前分支为 `main`。拉取更新成功后，再运行安装命令。
+
+```powershell
+git pull --ff-only
+pwsh -NoProfile -File scripts/local.ps1 Install -PersonalPlan
+```
+
+如果安装时提示 `failed to back up plugin cache entry`，请关闭仍在使用该插件的 Codex 会话或进程，再重试安装命令。
+
+### 确认钩子和版本
+
+首次安装和升级后，都请在 Codex 设置 → Hooks 或 CLI 的 `/hooks` 中检查 `PreToolUse`、`Stop`、`Interrupt` 和 `SessionEnd`。升级会改变钩子路径，原先信任的钩子可能显示为 `modified`。逐项审阅并信任新增或变更的钩子，再回到 PowerShell 检查加载情况。
 
 ```powershell
 pwsh -NoProfile -File scripts/local.ps1 Inspect
