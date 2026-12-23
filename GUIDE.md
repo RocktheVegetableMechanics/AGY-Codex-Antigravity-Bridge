@@ -61,7 +61,8 @@ Codex 保存返回的任务编号。用户可以说“列一下 Gemini 的任务
 | `CLI_UNAVAILABLE` | 检查官方 CLI 的安装位置及可执行文件。 |
 | `AUTH_REQUIRED` | 用 `agy login --status` 检查登录，必要时在官方 CLI 中重新登录。 |
 | `CLI_TIMEOUT` / `CLI_FAILED` | 本地命令超时或返回其他错误。检查 `agy login --status`、`agy models` 和 `agy usage --json`，请勿公开原始输出。 |
-| `UNTRUSTED_CLI` / `UNVERIFIED_CLI_VERSION` / `CLI_CHANGED` | 检查安装路径、Google 签名和版本。新的 CLI 版本需更新桥接兼容性验证。 |
+| `UNTRUSTED_CLI` / `UNVERIFIED_CLI_VERSION` / `CLI_CHANGED` | 检查安装路径、Google 签名、`agy --version` 和 `agy --help`。从 1.6.1 起的稳定版 1.x 可直接接受接口检查。缺少所需选项、预发布版或跨主版本升级时，需要重新验证兼容性。 |
+| `PATH_CHANGED` | v0.2.3 会解析 Windows 重定向后的评审目录。若仍报错，请检查工作区和插件的 `reviews` 目录是否被替换或改成目录联接。 |
 | `BILLING_UNVERIFIED` / `QUOTA_EXHAUSTED` | 确认当前为个人登录，在官方 `/config` 检查 **Use AI Credits** 已关闭。用 `agy usage --json` 查看额度和重置时间。切换账号前应卸载并重新确认套餐。 |
 | `GUARD_FAILED` / `REVIEW_HOOKS_UNVERIFIED` | 核对 PowerShell 7、Windows Job Object 和 Antigravity CLI 的全局钩子配置。 |
 | `MODEL_LIST_REQUIRED` / `MODEL_UNAVAILABLE` | 本轮缺少有效列表或请求的型号不可用。用 `agy_list_models` 重新核对精确型号和档位。 |

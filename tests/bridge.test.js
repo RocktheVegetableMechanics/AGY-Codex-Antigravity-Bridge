@@ -71,7 +71,7 @@ test('P1 official path, signer, interface', () => {
   ])
     assert.throws(() => cli.trust(...input))
 })
-test('P1 both verified CLI versions require the official signature and every bridge option', () => {
+test('P1 stable CLI 1.x from 1.6.1 requires the official signature and every bridge option', () => {
   const flags = [
     '--settings',
     '--model',
@@ -82,17 +82,17 @@ test('P1 both verified CLI versions require the official signature and every bri
     '--print-timeout',
   ]
   const help = flags.join(' ')
-  for (const version of ['1.6.1', '1.6.2']) {
+  for (const version of ['1.6.1', '1.6.2', '1.6.3', '1.6.10', '1.7.0', '1.10.0']) {
     cli.trust(cli.exe, 'Google LLC', version, help)
     assert.throws(() => cli.trust(cli.exe, 'invalid', version, help), /UNTRUSTED_CLI/)
     assert.throws(() => cli.trust('fake', 'Google LLC', version, help), /UNTRUSTED_CLI/)
     for (const flag of flags)
       assert.throws(
-        () => cli.trust(cli.exe, 'Google LLC', version, help.replace(flag, '')),
+        () => cli.trust(cli.exe, 'Google LLC', version, help.replace(flag, flag + '-other')),
         /UNVERIFIED_CLI_VERSION/,
       )
   }
-  for (const version of ['1.6.0', '1.6.2-beta', '1.6.3', '1.7.0'])
+  for (const version of ['1.5.99', '1.6.0', '1.6.2-beta', '1.7.0-rc.1', '1.07.0', '1.7', '2.0.0', ''])
     assert.throws(() => cli.trust(cli.exe, 'Google LLC', version, help), /UNVERIFIED_CLI_VERSION/)
 })
 test('A05/P5 source, credit override ignored, quota exhausted and no fallback', () => {

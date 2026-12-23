@@ -54,6 +54,31 @@ test('minimal review defaults to host cwd and accepts real project subdirectorie
   assert.equal(child.root, project)
 })
 
+test('review uses the physical path when Windows virtualizes the reviews directory', (t) => {
+  const { args, db, outside, submit, finish } = fixture(t)
+  const logical = path.join(db.dir, 'reviews')
+  const physical = path.join(outside, 'LocalCache', 'reviews')
+  fs.mkdirSync(physical, { recursive: true })
+  const native = fs.realpathSync.native
+  t.mock.method(fs.realpathSync, 'native', (dir) => (dir === logical ? physical : native(dir)))
+  const first = finish(submit(args).job)
+  assert.equal(first.snapshot, path.join(physical, first.id))
+  const follow = submit({ id: first.id, task: 'Continue.', client_key: 'follow' }).job
+  assert.equal(follow.snapshot, first.snapshot)
+})
+
+test('review rejects a junction in place of the reviews directory', (t) => {
+  const { args, db, outside, submit } = fixture(t)
+  const reviews = path.join(db.dir, 'reviews')
+  fs.symlinkSync(outside, reviews, 'junction')
+  try {
+    assert.throws(() => submit(args), /PATH_CHANGED/)
+  } finally {
+    fs.rmdirSync(reviews)
+  }
+  assert.deepEqual(fs.readdirSync(outside), [])
+})
+
 test('cwd rejects traversal, sibling trees, junctions and private metadata', (t) => {
   const { args, nested, outside, project, submit } = fixture(t)
   const junction = path.join(project, 'external')

@@ -13,7 +13,13 @@ const shell = path.join(
   'v1.0',
   'powershell.exe',
 )
-const verifiedVersions = new Set(['1.6.1', '1.6.2'])
+function supportedVersion(version) {
+  const match = /^1\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version)
+  if (!match) return false
+  const minor = Number(match[1])
+  const patch = Number(match[2])
+  return minor > 6 || (minor === 6 && patch >= 1)
+}
 function env() {
   const safe = {}
   for (const k of [
@@ -73,8 +79,9 @@ async function metadata(args, active) {
 }
 function trust(actual, signature, version, help) {
   check(actual.toLowerCase() === exe.toLowerCase() && signature === 'Google LLC', 'UNTRUSTED_CLI')
+  const options = new Set(help?.match(/--[\w-]+/g))
   check(
-    verifiedVersions.has(version) &&
+    supportedVersion(version) &&
       [
         '--settings',
         '--model',
@@ -83,7 +90,7 @@ function trust(actual, signature, version, help) {
         '--input-format',
         '--output-format',
         '--print-timeout',
-      ].every((x) => help.includes(x)),
+      ].every((flag) => options.has(flag)),
     'UNVERIFIED_CLI_VERSION',
   )
 }

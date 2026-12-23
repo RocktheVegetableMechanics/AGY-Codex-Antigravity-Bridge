@@ -1,3 +1,12 @@
+# v0.2.3 验证记录
+
+Windows x64 · Node.js 26.15.0 · Google 签名的 Antigravity CLI 1.6.3
+
+- 复现了 Codex 桌面环境中 `AgySubagentBridge` 目录指向原位置、`reviews` 子目录被 Windows 重定向至 `LocalCache` 的情况。旧版在启动前报告 `PATH_CHANGED`。新版先解析实际评审目录，再生成任务路径。测试覆盖重定向、续问沿用路径以及拒绝目录联接。
+- 运行 `node --test tests/*.test.js`，51 项全部通过。版本测试覆盖 1.6.1 至 1.6.3 和模拟的 1.6.10、1.7.0、1.10.0，并检查低于最低版本、预发布版、2.0.0、无效签名及命令行选项仅部分匹配的情况。未来版本的实际接口仍需由运行时检查。
+- 通过单独启动的已安装插件及其钩子进行 stdio MCP 集成测试。实时查询返回 15 个型号，`gemini-helium-low` 只读任务在重定向目录中执行成功，`agy_result` 返回一行 `HELIUM_OK`，含末尾换行。开发开关关闭。
+- 在 Codex 中重新确认钩子后，`Inspect` 识别到 v0.2.3、4 个已信任的钩子、9 个工具和 2 个技能。更新前启动的桌面会话仍报告 `UNVERIFIED_CLI_VERSION`。新启动的 Codex CLI 0.179.0 通过宿主钩子完成实际委派。测试脚本只安排工具调用顺序，`agy_list_models` 实时查表，`agy_spawn` 调用真实的 `gemini-helium-low`，`agy_result` 返回 `succeeded` 和一行 `HELIUM_OK`，任务耗时约 22 秒。
+
 # v0.2.2 验证记录
 
 Windows x64 · Node.js 24.24.0 · Codex CLI 0.179.0 · Google 签名的 Antigravity CLI 1.6.2

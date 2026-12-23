@@ -8,11 +8,15 @@ Delegate engineering tasks from Codex on Windows to Gemini in the official Antig
 
 已安装过插件？请直接看[从旧版升级](#从旧版升级)。
 
-需要 Windows x64、Node.js 24 或更高版本、PowerShell 7、Git for Windows、支持插件和钩子的 Codex，以及 Google 签名的 Antigravity CLI 1.6.1 或 1.6.2。先在 Antigravity CLI 登录已确认的个人套餐，在交互界面输入 `/config`，关闭 **Use AI Credits**。保留本地仓库，Codex 将它用作 marketplace 来源。
+需要 Windows x64、Node.js 24 或更高版本、PowerShell 7、Git for Windows、支持插件和钩子的 Codex，以及 Google 签名的 Antigravity CLI。先在 Antigravity CLI 登录已确认的个人套餐，在交互界面输入 `/config`，关闭 **Use AI Credits**。保留本地仓库，Codex 将它用作 marketplace 来源。
+
+插件接受从 `1.6.1` 起的稳定版 `1.x`（版本号格式为 `1.次版本.补丁号`）。同一主版本内升级时，插件会检查所需命令行选项，并在派发时核验权限、计费设置和额度。若新版改变了这些接口，仍可能需要更新插件。预发布版和新主版本需另行验证。
 
 ### 首次安装
 
 在准备长期保留仓库的目录中运行以下命令。`-PersonalPlan` 表示你已确认使用个人套餐并关闭了 **Use AI Credits**。
+
+使用源码 ZIP 时，先将它解压到长期保留的目录，在包含 `scripts` 和 `plugin` 的目录中只运行下面的安装命令。
 
 ```powershell
 git clone https://github.com/RocktheVegetableMechanics/AGY-Codex-Antigravity-Bridge.git
@@ -41,7 +45,7 @@ pwsh -NoProfile -File scripts/local.ps1 Install -PersonalPlan
 pwsh -NoProfile -File scripts/local.ps1 Inspect
 ```
 
-确认 `Inspect` 列出 v0.2.2、四个已信任钩子、两个技能和九个 MCP 工具，然后在目标项目开启新会话。安装和 `Inspect` 不运行模型推理。
+确认 `Inspect` 列出 v0.2.3、四个已信任钩子、两个技能和九个 MCP 工具，然后在目标项目开启新会话。安装和 `Inspect` 不运行模型推理。
 
 ## 使用
 

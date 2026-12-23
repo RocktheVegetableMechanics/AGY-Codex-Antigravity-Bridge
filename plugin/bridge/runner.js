@@ -189,6 +189,14 @@ function developmentEnabled(db) {
     fs.lstatSync(path.join(db.dir || home, 'development.enabled'), { throwIfNoEntry: false })?.isFile(),
   )
 }
+function reviewPath(stateDir, id) {
+  // Windows can virtualize new AppData children even when the state directory is physical.
+  check(real(stateDir) === stateDir, 'PATH_CHANGED')
+  const reviews = path.join(stateDir, 'reviews')
+  fs.mkdirSync(reviews, { recursive: true })
+  check(fs.lstatSync(reviews).isDirectory(), 'PATH_CHANGED')
+  return path.join(real(reviews), id)
+}
 function reserve(db, p, a) {
   validate(a)
   return db.tx(() => {
@@ -256,7 +264,7 @@ function reserve(db, p, a) {
       heartbeat: start,
       steps: 0,
     }
-    if (mode === 'review') job.snapshot = prior?.snapshot || path.join(db.dir || home, 'reviews', job.id)
+    if (mode === 'review') job.snapshot = prior?.snapshot || reviewPath(db.dir || home, job.id)
     g.total++
     if (prior) g.resumes++
     db.put('session:' + p.s, g)
